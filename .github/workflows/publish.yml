@@ -1,0 +1,52 @@
+# Publishes https://play.hearthpix.com/ from the locked file beside this folder.
+name: publish
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+  actions: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment:
+      name: github-pages
+      url: ${{ steps.out.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Open the page
+        env:
+          PAGE_KEY: ${{ secrets.PAGE_KEY }}
+        run: |
+          set -euo pipefail
+          openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -md sha256 -in page.locked -out "$RUNNER_TEMP/page.tgz" -pass env:PAGE_KEY
+          (cd "$RUNNER_TEMP" && sha256sum -c "$GITHUB_WORKSPACE/page.sha256")
+          mkdir -p "$RUNNER_TEMP/page"
+          tar -xzf "$RUNNER_TEMP/page.tgz" -C "$RUNNER_TEMP/page"
+          tar -cf "$RUNNER_TEMP/artifact.tar" -C "$RUNNER_TEMP/page" .
+      - name: Hand it over
+        id: up
+        uses: actions/upload-artifact@v7
+        with:
+          name: github-pages
+          path: ${{ runner.temp }}/artifact.tar
+          retention-days: 1
+          if-no-files-found: error
+      - name: Publish it
+        id: out
+        uses: actions/deploy-pages@v5
+      - name: Leave nothing behind
+        if: always() && steps.up.outputs.artifact-id
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api -X DELETE "repos/$GITHUB_REPOSITORY/actions/artifacts/${{ steps.up.outputs.artifact-id }}"
